@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When the Mountain Calls — The Ninth Bell</title>
+<link rel="stylesheet" href="./src/style.css"></head>
+<body>
+<div id="app">
+ <header>
+  <div><h1>WHEN THE MOUNTAIN CALLS</h1><p class="sub">The Ninth Bell of Kestrel Pass · an ASCII roguelike of priced choices</p></div>
+  <div id="seedbox">SEED <b id="seed"></b><button id="newrun">New seed (N)</button><button id="mute">Sound: on (M)</button></div>
+ </header>
+ <div id="passbar" aria-label="Nine connected regions"></div>
+ <main>
+  <section id="mapwrap"><div id="banner"></div><div id="map" aria-label="ASCII map. You are the at sign."></div>
+   <div id="legend"></div></section>
+  <aside>
+   <div class="card" id="questcard"></div>
+   <div class="card" id="forecast"></div>
+   <div class="card" id="gearcard"></div>
+   <div class="card" id="logcard"><h2>PASS LOG</h2><div id="log"></div></div>
+  </aside>
+ </main>
+ <footer id="controls"></footer>
+</div>
+<div id="overlay" hidden></div>
+<script type="module" src="./src/main.js"></script>
+</body></html>
