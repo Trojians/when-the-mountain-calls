@@ -1,72 +1,112 @@
-// A tiny static server for game/ (Node 22, standard library only), so an entry can be played
-// locally without a build step: `node serve.ts` serves game/ on http://localhost:8080.
-// It sends the MIME types a browser game needs, refuses any path outside game/, and otherwise
-// does nothing clever: this is a development convenience, not a web server for the internet.
-import { createReadStream, statSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Local preview server for When the Mountain Calls.
+//
+//   node serve.ts            -> http://localhost:8080
+//   node serve.ts --port 9000
+//
+// It serves the game/ folder next to this file as plain static files, the
+// same way the hosted copy is served, so what plays here plays there.
+// Node 22 standard library only; nothing is installed and nothing is
+// fetched from the network. This is a desk-side convenience for checking
+// the game in a browser, not a server to expose to the internet.
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json',
-  '.bin': 'application/octet-stream',
-  '.wasm': 'application/wasm',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.txt': 'text/plain; charset=utf-8',
-};
+const gameRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "game");
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+// Content types for everything a small browser game tends to ship. An
+// unknown extension still downloads as opaque bytes rather than failing.
+const contentTypes = new Map<string, string>([
+  [".html", "text/html; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".mjs", "text/javascript; charset=utf-8"],
+  [".json", "application/json; charset=utf-8"],
+  [".txt", "text/plain; charset=utf-8"],
+  [".md", "text/markdown; charset=utf-8"],
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".svg", "image/svg+xml"],
+  [".ico", "image/x-icon"],
+  [".woff", "font/woff"],
+  [".woff2", "font/woff2"],
+  [".ttf", "font/ttf"],
+  [".mp3", "audio/mpeg"],
+  [".ogg", "audio/ogg"],
+  [".wav", "audio/wav"],
+  [".wasm", "application/wasm"],
+]);
+
+/** Pick the listen port: --port wins, anything unusable falls back. */
+function chosenPort(argv: string[]): number {
+  const flagAt = argv.indexOf("--port");
+  if (flagAt === -1) return 8080;
+  const asked = Number(argv[flagAt + 1]);
+  const usable = Number.isInteger(asked) && asked >= 1 && asked <= 65535;
+  return usable ? asked : 8080;
+}
+
+/**
+ * Turn a request path into a file inside game/, or null when it tries to
+ * climb out. Directory requests land on their index.html.
+ */
+function fileForRequest(rawPath: string): string | null {
+  let decoded: string;
   try {
-    pathname = decodeURIComponent(url.pathname);
+    decoded = decodeURIComponent(rawPath);
   } catch {
-    response.writeHead(400).end('bad request');
+    return null;
+  }
+  const wanted = decoded.endsWith("/") ? `${decoded}index.html` : decoded;
+  const candidate = path.resolve(gameRoot, `.${wanted}`);
+  const inside = path.relative(gameRoot, candidate);
+  const escapes = inside.startsWith("..") || path.isAbsolute(inside);
+  return escapes ? null : candidate;
+}
+
+function answer(request: http.IncomingMessage, response: http.ServerResponse): void {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.writeHead(405, { allow: "GET, HEAD" });
+    response.end("method not allowed\n");
     return;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+  const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+  const file = fileForRequest(pathname);
+  if (file === null) {
+    response.writeHead(403);
+    response.end("outside game/\n");
     return;
   }
   let size: number;
   try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
+    const info = fs.statSync(file);
+    if (!info.isFile()) throw new Error("not a file");
+    size = info.size;
   } catch {
-    response.writeHead(404).end('not found');
+    response.writeHead(404);
+    response.end("not found\n");
     return;
   }
+  const type = contentTypes.get(path.extname(file).toLowerCase());
   response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
-    'cache-control': 'no-store',
+    "content-type": type ?? "application/octet-stream",
+    "content-length": size,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
   });
-  createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`game/ is on http://localhost:${port}`);
+  if (request.method === "HEAD") {
+    response.end();
+    return;
+  }
+  fs.createReadStream(file).pipe(response);
+}
+
+const port = chosenPort(process.argv.slice(2));
+http.createServer(answer).listen(port, "127.0.0.1", () => {
+  console.log(`When the Mountain Calls: http://localhost:${port}/ (game/ static)`);
 });
